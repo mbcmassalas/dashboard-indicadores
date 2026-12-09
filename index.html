@@ -1201,6 +1201,9 @@ function parseImpacto4(rows, bounds){
 }
 
 // ---- Chart helpers ----
+// Linha do zero destacada quando o eixo tem valores negativos.
+const zeroLineColor = (c) => (c.tick && c.tick.value === 0 && c.scale.min < 0) ? '#5B7070' : '#E3E7E1';
+const zeroLineWidth = (c) => (c.tick && c.tick.value === 0 && c.scale.min < 0) ? 1.5 : 1;
 function destroyChart(id){ if (charts[id]) { charts[id].destroy(); delete charts[id]; } }
 
 function styleForType(color, type){
@@ -1220,7 +1223,7 @@ function renderChart(canvasId, labels, data, opts = {}){
       styleForType(opts.color || '#1F4242', type),
       { datalabels: {
           color: opts.color || '#1F4242',
-          align: 'top',
+          align: (c) => (c.dataset.data[c.dataIndex] < 0 ? 'bottom' : 'top'),
           formatter: (value) => {
             if (value === null || value === undefined || isNaN(value) || value === 0) return '';
             return opts.labelFormatter ? opts.labelFormatter(value) : fmtNum(value);
@@ -1238,12 +1241,15 @@ function renderChart(canvasId, labels, data, opts = {}){
   }
   const allVals = data.filter(v => v !== null && v !== undefined && !isNaN(v));
   if (opts.meta !== undefined && opts.meta !== null) allVals.push(opts.meta);
-  let yMax = undefined;
+  let yMax = undefined, yMin = undefined;
   if (allVals.length && type === 'line'){
-    const dMax = Math.max(...allVals);
+    const dMax = Math.max(...allVals, 0);
     const dMin = Math.min(...allVals, 0);
     const pad = Math.max((dMax - dMin) * 0.32, dMax * 0.18, 2);
     yMax = Math.ceil(dMax + pad);
+    // Valores negativos (ex.: resultado operacional abaixo de zero): o eixo desce
+    // abaixo de 0 com folga para o rótulo; sem negativos, segue começando em 0.
+    yMin = dMin < 0 ? Math.floor((dMin - pad * 0.6) / 5) * 5 : 0;
   }
   charts[canvasId] = new Chart(ctx, {
     type: type,
@@ -1270,8 +1276,8 @@ function renderChart(canvasId, labels, data, opts = {}){
         x: { ticks: { color: '#5B7070', font: { family: 'Sora' } }, grid: { color: '#E3E7E1' } },
         y: {
           ticks: { color: '#5B7070', font: { family: 'Sora' }, display: true, maxTicksLimit: 7, precision: 0 },
-          grid: { color: '#E3E7E1' },
-          min: 0,
+          grid: { color: zeroLineColor, lineWidth: zeroLineWidth },
+          min: yMin,
           max: yMax,
           beginAtZero: true
         }
@@ -1314,7 +1320,7 @@ function renderMultiChart(canvasId, labels, series, opts = {}){
     styleForType(s.color, type),
     { datalabels: {
         color: s.color,
-        align: s.align || 'top',
+        align: (c) => (c.dataset.data[c.dataIndex] < 0 ? 'bottom' : (s.align || 'top')),
         formatter: (value) => (value === null || value === undefined || isNaN(value) || value === 0) ? '' : fmtNum(value)
       }
     }
@@ -1328,7 +1334,8 @@ function renderMultiChart(canvasId, labels, series, opts = {}){
     const dMin = opts.autoZoom ? Math.min(...allVals) : Math.min(...allVals, 0);
     const pad = Math.max((dMax - dMin) * 0.32, dMax * 0.18, 2);
     yMax = Math.ceil(dMax + pad);
-    yMin = opts.autoZoom ? Math.max(0, Math.floor(dMin - pad)) : 0;
+    yMin = opts.autoZoom ? Math.floor(dMin - pad) : (dMin < 0 ? Math.floor((dMin - pad * 0.6) / 5) * 5 : 0);
+    if (opts.autoZoom && dMin >= 0) yMin = Math.max(0, yMin);
   }
   charts[canvasId] = new Chart(ctx, {
     type: type,
@@ -1349,7 +1356,7 @@ function renderMultiChart(canvasId, labels, series, opts = {}){
         x: { ticks: { color: '#5B7070', font: { family: 'Sora' } }, grid: { color: '#E3E7E1' } },
         y: {
           ticks: { color: '#5B7070', font: { family: 'Sora' }, display: true, maxTicksLimit: 7 },
-          grid: { color: '#E3E7E1' },
+          grid: { color: zeroLineColor, lineWidth: zeroLineWidth },
           min: yMin, max: yMax, beginAtZero: !opts.autoZoom
         }
       }
