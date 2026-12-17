@@ -537,12 +537,17 @@
 
 <script>
 const SHEET_ID = '1Fm8h4423iAFd3t-htj0Z62XM6oEnJs15Zp-iEHzdI3I';
-const GID_ADMINISTRATIVO = '526094978';
-const GID_COMERCIAL = '19455487';
-const GID_OPERACIONAL = '2037495349';
-const GID_DP = '846434514';
-const GID_IMPACTO = '1557499448';
-const GID_FINANCEIRO = '1010403275';
+// A dash lê as abas ocultas "dash_*", que espelham cada aba com ={Aba!A:X}.
+// Motivo: a consulta gviz não devolve linhas recolhidas (grupo de 2026
+// minimizado) nem linhas ocultas; o espelho não tem grupos, então traz tudo.
+// Abas originais: Administrativo 526094978, Comercial 19455487,
+// Operacional 2037495349, DP 846434514, Impacto 1557499448, Financeiro 1010403275.
+const GID_ADMINISTRATIVO = '900001';
+const GID_COMERCIAL = '900002';
+const GID_OPERACIONAL = '900003';
+const GID_DP = '900005';
+const GID_IMPACTO = '900006';
+const GID_FINANCEIRO = '900004';
 const REFRESH_MS = 24 * 60 * 60 * 1000;
 
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
