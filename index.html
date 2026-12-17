@@ -498,7 +498,7 @@
 <section class="indicator">
   <div class="ind-header">
     <h2>3. Dados Históricos de Impacto Massalas</h2>
-    <span class="badge">Indicador 3 · 2018–2026 · Resíduos desviados, CO2 evitado e árvores equivalentes</span>
+    <span class="badge" id="im3-badge">Indicador 3 · 2018–2026 · Resíduos desviados, CO2 evitado e árvores equivalentes</span>
   </div>
   <div class="charts" id="im3-charts-container" style="grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));"></div>
 </section>
@@ -1131,19 +1131,41 @@ function parseImpacto2(rows, bounds){
 // Indicador 3 é uma tabela ano-a-ano (2018-2026), não mês-a-mês: cada linha
 // "3.N. <nome>" tem um valor por ano nas colunas 4-12.
 const IMPACTO_ANOS = ['2018','2019','2020','2021','2022','2023','2024','2025','2026'];
+// Os anos vêm da linha de cabeçalho da tabela (células com um ano, ex.: 2018…2027),
+// para que uma coluna nova de ano apareça sozinha. Se o cabeçalho não for achado,
+// usa as colunas fixas 4-12 (2018-2026).
+function findImpacto3Anos(rows, s, e){
+  for (let i = s; i < e; i++){
+    const cols = [];
+    for (let c = 3; c < 30; c++){
+      const v = parseNumberFlexible(cellVal(rows[i], c));
+      if (v !== null && Number.isInteger(v) && v >= 2000 && v <= 2100) cols.push({ c, ano: String(v) });
+    }
+    if (cols.length >= 3) return cols;
+  }
+  return IMPACTO_ANOS.map((ano, k) => ({ c: 4 + k, ano }));
+}
 function parseImpacto3(rows, bounds){
   const [s,e] = bounds['3'];
+  const anosCols = findImpacto3Anos(rows, s, e);
   const series = [];
   for (let i = s; i < e; i++){
     const label = cellVal(rows[i], 2);
     if (typeof label === 'string' && /^3\.\d+\./.test(label.trim())){
       const nome = label.trim().replace(/^3\.\d+\.\s*/, '');
-      const data = [];
-      for (let c = 4; c <= 12; c++) data.push(parseNumberFlexible(cellVal(rows[i], c)));
+      const data = anosCols.map(({c}) => parseNumberFlexible(cellVal(rows[i], c)));
       series.push({ label: nome, data });
     }
   }
-  return { anos: IMPACTO_ANOS, series };
+  // Anos do fim ainda sem nenhum dado (ex.: 2027 em branco) não entram no gráfico.
+  let n = anosCols.length;
+  const vazio = (k) => series.every(sr => sr.data[k] === null || sr.data[k] === undefined || isNaN(sr.data[k]) || sr.data[k] === 0);
+  while (n > 1 && vazio(n - 1)) n--;
+  series.forEach(sr => { sr.data = sr.data.slice(0, n); });
+  const anos = anosCols.slice(0, n).map(a => a.ano);
+  const badge = document.getElementById('im3-badge');
+  if (badge && anos.length) badge.textContent = `Indicador 3 · ${anos[0]}–${anos[anos.length-1]} · Resíduos desviados, CO2 evitado e árvores equivalentes`;
+  return { anos, series };
 }
 
 // Renderiza um gráfico + KPI de total histórico para cada série (indicador)
