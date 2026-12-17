@@ -75,6 +75,8 @@
   }
   .kpi .label{font-size:12px; color:var(--muted); margin-bottom:4px;}
   .kpi .value{font-size:22px; font-weight:700; color:var(--teal);}
+  .kpi .compare{font-size:12px; color:var(--muted); margin-top:4px;}
+  .kpi .compare b{color:var(--teal); font-weight:600;}
   .charts{display:grid; grid-template-columns:1.6fr 1fr; gap:20px;}
   @media (max-width:900px){.charts{grid-template-columns:1fr;}}
   .chart-box{background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:14px;}
@@ -121,6 +123,7 @@
     <div id="nextUpdate">próxima atualização em --:--</div>
     <div class="btn-row">
       <button class="hbtn" id="chartTypeBtn" onclick="toggleChartType()">Ver em barras</button>
+      <button class="hbtn" id="prevYearBtn" onclick="togglePrevYear()">Ocultar ano anterior</button>
       <button class="hbtn" onclick="manualRefresh()">Atualizar agora</button>
     </div>
   </div>
@@ -145,7 +148,7 @@
 <section class="indicator">
   <div class="ind-header">
     <h2>1. Contratos Ativos</h2>
-    <span class="badge">Indicador 1 · 2026</span>
+    <span class="badge">Indicador 1 · <span class="yr-label">2026</span></span>
   </div>
   <div class="kpis">
     <div class="kpi"><div class="label">Contratos ativos (atual)</div><div class="value" id="kpi1-atual">—</div></div>
@@ -160,7 +163,7 @@
 <section class="indicator">
   <div class="ind-header">
     <h2>2. Contratos Ativos por Colaborador do Administrativo</h2>
-    <span class="badge">Indicador 2 · 2026</span>
+    <span class="badge">Indicador 2 · <span class="yr-label">2026</span></span>
   </div>
   <div class="kpis">
     <div class="kpi"><div class="label">Média anual por colaborador</div><div class="value" id="kpi2-atual">—</div></div>
@@ -175,7 +178,7 @@
 <section class="indicator">
   <div class="ind-header">
     <h2>3. Quantidade de Perda de Contratos</h2>
-    <span class="badge">Indicador 3 · 2026 · passe o mouse nas barras para ver os clientes</span>
+    <span class="badge">Indicador 3 · <span class="yr-label">2026</span> · passe o mouse nas barras para ver os clientes</span>
   </div>
   <div class="kpis">
     <div class="kpi"><div class="label">Total anual</div><div class="value" id="kpi3-total">—</div></div>
@@ -190,7 +193,7 @@
 <section class="indicator">
   <div class="ind-header">
     <h2>4. Quantidade de Perda de Contratos em R$</h2>
-    <span class="badge">Indicador 4 · 2026 · passe o mouse nas barras para ver clientes e valores</span>
+    <span class="badge">Indicador 4 · <span class="yr-label">2026</span> · passe o mouse nas barras para ver clientes e valores</span>
   </div>
   <div class="kpis">
     <div class="kpi"><div class="label">Total anual perdido</div><div class="value" id="kpi4-total">—</div></div>
@@ -205,7 +208,7 @@
 <section class="indicator">
   <div class="ind-header">
     <h2>5. Reclamações e Ocorrências em Clientes</h2>
-    <span class="badge">Indicador 5 · 2026 · passe o mouse nas barras para ver detalhes</span>
+    <span class="badge">Indicador 5 · <span class="yr-label">2026</span> · passe o mouse nas barras para ver detalhes</span>
   </div>
   <div class="kpis">
     <div class="kpi"><div class="label">Total de ocorrências no ano</div><div class="value" id="kpi5-total">—</div></div>
@@ -550,6 +553,8 @@ const charts = {};
 let countdownTimer = null;
 let nextRefreshAt = null;
 let chartType = 'line';
+let showPrevYear = true;
+const PREV_COLOR = '#A7B4AE';
 let lastAdminRows = null;
 let lastComercialRows = null;
 let lastOperacionalRows = null;
@@ -629,6 +634,12 @@ function toggleChartType(){
 }
 
 
+function togglePrevYear(){
+  showPrevYear = !showPrevYear;
+  document.getElementById('prevYearBtn').textContent = showPrevYear ? 'Ocultar ano anterior' : 'Mostrar ano anterior';
+  if (lastAdminRows) renderAdministrativo(lastAdminRows);
+}
+
 // ---- JSONP loader (avoids CORS entirely) ----
 function loadSheet(gid){
   return new Promise((resolve, reject) => {
@@ -667,6 +678,114 @@ function findBlocks(rows){
     bounds[num] = [start, end];
   });
   return bounds;
+}
+
+// ---- Anos (2026 x 2027) ----
+// Cada INDICADOR pode ter uma tabela por ano; o ano fica na coluna C da
+// primeira linha de dados (Janeiro). O ano é gravado como TEXTO na planilha:
+// a consulta gviz descarta números numa coluna que é majoritariamente texto.
+function yearOf(row){
+  const v = cellVal(row, 2);
+  if (typeof v === 'number' && v >= 2000 && v < 2100) return v;
+  if (typeof v === 'string' && /^\s*20\d\d\s*$/.test(v)) return parseInt(v, 10);
+  return null;
+}
+
+// Divide cada bloco em sub-blocos por ano: { 2027: {'1':[s,e], ...}, 2026: {...} }.
+// O primeiro ano do bloco começa no próprio cabeçalho do indicador (para achar
+// "Meta: N"); os seguintes começam na linha do ano. Bloco sem ano = 2026.
+function splitBlocksByYear(rows, bounds){
+  const byYear = {};
+  for (const [num, [s, e]] of Object.entries(bounds)){
+    const marks = [];
+    for (let i = s; i < e; i++){ const y = yearOf(rows[i]); if (y) marks.push([y, i]); }
+    if (!marks.length){ (byYear[2026] = byYear[2026] || {})[num] = [s, e]; continue; }
+    marks.forEach(([y, i], k) => {
+      const start = k === 0 ? s : i;
+      const end = k + 1 < marks.length ? marks[k + 1][1] : e;
+      (byYear[y] = byYear[y] || {})[num] = [start, end];
+    });
+  }
+  return byYear;
+}
+
+// Algum mês preenchido (inclusive "-" ou 0) nas colunas de dados do sub-bloco?
+function blockHasData(rows, b){
+  if (!b) return false;
+  let mesAtual = null;
+  for (let i = b[0]; i < b[1]; i++){
+    const mes = cellVal(rows[i], 4);
+    if (typeof mes === 'string' && mes.trim()) mesAtual = MESES.includes(mes.trim()) ? mes.trim() : null;
+    if (!mesAtual) continue;
+    for (let c = 5; c <= 7; c++){
+      const v = cellVal(rows[i], c);
+      if (v !== null && v !== undefined && v !== '') return true;
+    }
+  }
+  return false;
+}
+
+// Interpreta o indicador N em cada ano e escolhe o ano atual (o mais recente
+// com algum mês preenchido) e o anterior (ano atual − 1, se existir).
+function parseByYear(rows, byYear, num, parser){
+  const anos = Object.keys(byYear).map(Number).sort((a, b) => b - a);
+  const parsed = {};
+  anos.forEach(y => { if (byYear[y][num]) { try { parsed[y] = parser(rows, byYear[y]); } catch(e) { console.warn('Ano', y, 'indicador', num, e); } } });
+  const comDados = anos.filter(y => parsed[y] && blockHasData(rows, byYear[y][num]));
+  const cur = comDados.length ? comDados[0] : anos.find(y => parsed[y]);
+  return { cur, prev: parsed[cur - 1] ? cur - 1 : null, data: parsed[cur], prevData: parsed[cur - 1] || null };
+}
+
+// Último mês com algo preenchido na planilha (para indicadores em que mês vazio vira 0).
+function lastMonthWithEntries(rows, b){
+  if (!b) return -1;
+  let last = -1, mesAtual = null;
+  for (let i = b[0]; i < b[1]; i++){
+    const mes = cellVal(rows[i], 4);
+    if (typeof mes === 'string' && mes.trim()) mesAtual = MESES.includes(mes.trim()) ? mes.trim() : null;
+    if (!mesAtual) continue;
+    for (let c = 5; c <= 7; c++){
+      const v = cellVal(rows[i], c);
+      if (v !== null && v !== undefined && v !== '') { last = Math.max(last, MESES.indexOf(mesAtual)); break; }
+    }
+  }
+  return last;
+}
+
+// Último mês (índice) com valor no ano atual — base para comparar "mesmo período".
+function lastFilledMonth(values){
+  let last = -1;
+  MESES.forEach((m, i) => { if (values[m] !== null && values[m] !== undefined) last = i; });
+  return last;
+}
+function sumUntil(values, idx){
+  let t = 0, any = false;
+  for (let i = 0; i <= idx; i++){ const v = values[MESES[i]]; if (v !== null && v !== undefined && !isNaN(v)) { t += v; any = true; } }
+  return any ? t : null;
+}
+function avgUntil(values, idx){
+  const vals = [];
+  for (let i = 0; i <= idx; i++){ const v = values[MESES[i]]; if (v !== null && v !== undefined && !isNaN(v)) vals.push(v); }
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+}
+function periodo(idx){ return idx <= 0 ? 'jan' : 'jan–' + MESES_ABREV[idx].toLowerCase(); }
+
+// Linha de comparação embaixo do valor do KPI.
+function setKpiCompare(valueId, text){
+  const valueEl = document.getElementById(valueId);
+  let el = valueEl.parentElement.querySelector('.compare');
+  if (!el){ el = document.createElement('div'); el.className = 'compare'; valueEl.parentElement.appendChild(el); }
+  el.innerHTML = text || '';
+  el.style.display = text ? '' : 'none';
+}
+function compareText(label, prevVal, curVal, fmt){
+  if (prevVal === null || prevVal === undefined) return '';
+  let delta = '';
+  if (curVal !== null && curVal !== undefined && prevVal !== 0){
+    const pct = (curVal - prevVal) / Math.abs(prevVal);
+    delta = ' · ' + (pct > 0.005 ? '▲ ' : pct < -0.005 ? '▼ ' : '') + Math.abs(Math.round(pct * 100)) + '%';
+  }
+  return label + ': <b>' + fmt(prevVal) + '</b>' + delta;
 }
 
 // Groups rows in a block by month, carrying forward the month across
@@ -1217,9 +1336,10 @@ function renderChart(canvasId, labels, data, opts = {}){
   destroyChart(canvasId);
   const ctx = document.getElementById(canvasId).getContext('2d');
   const type = opts.forceType || chartType;
+  const prev = opts.prev && showPrevYear ? opts.prev : null;
   const datasets = [
     Object.assign(
-      { label: opts.seriesLabel || 'Resultado', data, type },
+      { label: opts.seriesLabel || 'Resultado', data, type, order: 1 },
       styleForType(opts.color || '#1F4242', type),
       { datalabels: {
           color: opts.color || '#1F4242',
@@ -1232,6 +1352,16 @@ function renderChart(canvasId, labels, data, opts = {}){
       }
     )
   ];
+  if (prev){
+    // Ano anterior: cinza, atrás da série atual, sem rótulos (detalhe no tooltip).
+    datasets.unshift(Object.assign(
+      { label: prev.label, data: prev.data, type, isPrev: true, order: 2 },
+      type === 'line'
+        ? { borderColor: PREV_COLOR, backgroundColor: PREV_COLOR, borderDash: [5,4], tension: 0.3, pointRadius: 2, pointHoverRadius: 4, fill: false, borderWidth: 2 }
+        : { backgroundColor: PREV_COLOR, borderRadius: 6, maxBarThickness: 46 },
+      { datalabels: { display: false } }
+    ));
+  }
   if (opts.meta !== undefined && opts.meta !== null){
     datasets.push({
       label: 'Meta', type: 'line', data: labels.map(() => opts.meta),
@@ -1239,7 +1369,7 @@ function renderChart(canvasId, labels, data, opts = {}){
       datalabels: { display: false }
     });
   }
-  const allVals = data.filter(v => v !== null && v !== undefined && !isNaN(v));
+  const allVals = data.concat(prev ? prev.data : []).filter(v => v !== null && v !== undefined && !isNaN(v));
   if (opts.meta !== undefined && opts.meta !== null) allVals.push(opts.meta);
   let yMax = undefined, yMin = undefined;
   if (allVals.length && type === 'line'){
@@ -1258,11 +1388,17 @@ function renderChart(canvasId, labels, data, opts = {}){
       responsive: true, maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       plugins: {
-        legend: { display: !!opts.meta, labels: { color: '#5B7070', font: { family: 'Sora', size: 11 } } },
+        legend: { display: !!opts.meta || !!prev, labels: { color: '#5B7070', font: { family: 'Sora', size: 11 } } },
         tooltip: {
           callbacks: {
             label: (ctx2) => {
               if (ctx2.dataset.label === 'Meta') return 'Meta: ' + fmtNum(ctx2.parsed.y);
+              if (ctx2.dataset.isPrev){
+                if (prev.tooltipLabel) { const r = prev.tooltipLabel(ctx2); return Array.isArray(r) ? [prev.label + ' · ' + r[0], ...r.slice(1)] : prev.label + ' · ' + r; }
+                const f = opts.labelFormatter || fmtNum;
+                return prev.label + ': ' + (ctx2.parsed.y === null ? '—' : f(ctx2.parsed.y));
+              }
+              if (prev && opts.tooltipCallbacks && opts.tooltipCallbacks.label) { const r = opts.tooltipCallbacks.label(ctx2); return Array.isArray(r) ? [opts.seriesLabel + ' · ' + r[0], ...r.slice(1)] : opts.seriesLabel + ' · ' + r; }
               if (opts.tooltipCallbacks && opts.tooltipCallbacks.label) return opts.tooltipCallbacks.label(ctx2);
               return (opts.seriesLabel || 'Resultado') + ': ' + fmtNum(ctx2.parsed.y);
             }
@@ -1365,64 +1501,103 @@ function renderMultiChart(canvasId, labels, series, opts = {}){
 }
 
 // ---- Render: Administrativo ----
+// Monta as opções de comparação com o ano anterior (série cinza nos gráficos).
+function prevOpts(y, values, extra){
+  if (!y.prevData) return null;
+  return Object.assign({ label: String(y.prev), data: values }, extra || {});
+}
+// Meses/trimestres depois do último mês preenchido ficam vazios (não zero).
+function cutAfter(arr, last){ return arr.map((v, i) => i > last ? null : v); }
+function cutQuarters(arr, last){ return arr.map((v, q) => q * 3 > last ? null : v); }
+function yearLabel(y){ return y.prevData ? y.cur + ' x ' + y.prev : String(y.cur); }
+
 function renderAdministrativo(rows){
   const bounds = findBlocks(rows);
   if (!bounds['1'] || !bounds['2'] || !bounds['3'] || !bounds['4'] || !bounds['5']) {
     throw new Error('Não foi possível localizar todos os indicadores do Administrativo (estrutura pode ter mudado).');
   }
+  const byYear = splitBlocksByYear(rows, bounds);
+  const Q = ['Q1','Q2','Q3','Q4'];
 
-  const i1 = parseIndicador1(rows, bounds);
+  const y1 = parseByYear(rows, byYear, '1', parseIndicador1), i1 = y1.data, p1 = y1.prevData;
+  const lbl1 = p1 ? String(y1.cur) : 'Contratos ativos';
+  const last1 = lastFilledMonth(i1.values);
   document.getElementById('kpi1-atual').textContent = i1.atual !== null && i1.atual !== undefined ? fmtNum(i1.atual) : '—';
-  renderChart('chart1-mensal', MESES_ABREV, MESES.map(m => i1.values[m]), { color: '#1F4242', seriesLabel: 'Contratos ativos' });
-  renderChart('chart1-trimestral', ['Q1','Q2','Q3','Q4'], i1.quarterAvg.map(v => v !== null ? Math.round(v) : null), { color: '#8FC93E', seriesLabel: 'Média' });
+  setKpiCompare('kpi1-atual', p1 && last1 >= 0 ? compareText(MESES_ABREV[last1] + '/' + y1.prev, p1.values[MESES[last1]], parseNumberFlexible(i1.atual), fmtNum) : '');
+  renderChart('chart1-mensal', MESES_ABREV, MESES.map(m => i1.values[m]), { color: '#1F4242', seriesLabel: lbl1,
+    prev: prevOpts(y1, p1 && MESES.map(m => p1.values[m])) });
+  const qa = arr => arr.map(v => v !== null ? Math.round(v) : null);
+  renderChart('chart1-trimestral', Q, qa(i1.quarterAvg), { color: '#8FC93E', seriesLabel: p1 ? String(y1.cur) : 'Média',
+    prev: prevOpts(y1, p1 && qa(p1.quarterAvg)) });
 
-  const i2 = parseIndicador2(rows, bounds);
+  const y2 = parseByYear(rows, byYear, '2', parseIndicador2), i2 = y2.data, p2 = y2.prevData;
+  const last2 = lastFilledMonth(i2.values);
   document.getElementById('kpi2-atual').textContent = i2.atual !== null && i2.atual !== undefined ? fmtNum(i2.atual) : '—';
-  renderChart('chart2-mensal', MESES_ABREV, MESES.map(m => i2.values[m]), { color: '#3E6B6B', seriesLabel: 'Contratos por colaborador' });
-  renderChart('chart2-trimestral', ['Q1','Q2','Q3','Q4'], i2.quarterAvg.map(v => v !== null ? Math.round(v*10)/10 : null), { color: '#8FC93E', seriesLabel: 'Média' });
+  setKpiCompare('kpi2-atual', p2 && last2 >= 0 ? compareText(y2.prev + ' (' + periodo(last2) + ')', avgUntil(p2.values, last2), parseNumberFlexible(i2.atual), v => fmtNum(v, 1)) : '');
+  renderChart('chart2-mensal', MESES_ABREV, MESES.map(m => i2.values[m]), { color: '#3E6B6B', seriesLabel: p2 ? String(y2.cur) : 'Contratos por colaborador',
+    prev: prevOpts(y2, p2 && MESES.map(m => p2.values[m])) });
+  const q1d = arr => arr.map(v => v !== null ? Math.round(v*10)/10 : null);
+  renderChart('chart2-trimestral', Q, q1d(i2.quarterAvg), { color: '#8FC93E', seriesLabel: p2 ? String(y2.cur) : 'Média',
+    prev: prevOpts(y2, p2 && q1d(p2.quarterAvg)) });
 
-  const i3 = parseIndicador3(rows, bounds);
+  const y3 = parseByYear(rows, byYear, '3', parseIndicador3), i3 = y3.data, p3 = y3.prevData;
+  const last3 = lastMonthWithEntries(rows, byYear[y3.cur]['3']);
   document.getElementById('kpi3-total').textContent = fmtNum(i3.totalAnual);
-  renderChart('chart3-mensal', MESES_ABREV, MESES.map(m => i3.values[m]), {
-    color: '#773F3F', seriesLabel: 'Perdas',
-    tooltipCallbacks: { label: (ctx) => {
-      const mes = MESES[ctx.dataIndex];
-      const qtd = 'Perdas: ' + fmtNum(ctx.parsed.y);
-      const cli = i3.clientes[mes];
-      return cli ? [qtd, 'Cliente(s): ' + cli] : qtd;
-    } }
+  setKpiCompare('kpi3-total', p3 && last3 >= 0 ? compareText(y3.prev + ' (' + periodo(last3) + ')', sumUntil(p3.values, last3), i3.totalAnual, fmtNum) : '');
+  const tip3 = (d) => (ctx) => {
+    const mes = MESES[ctx.dataIndex];
+    const qtd = 'Perdas: ' + fmtNum(ctx.parsed.y);
+    const cli = d.clientes[mes];
+    return cli ? [qtd, 'Cliente(s): ' + cli] : qtd;
+  };
+  renderChart('chart3-mensal', MESES_ABREV, cutAfter(MESES.map(m => i3.values[m]), last3), {
+    color: '#773F3F', seriesLabel: p3 ? String(y3.cur) : 'Perdas',
+    tooltipCallbacks: { label: tip3(i3) },
+    prev: prevOpts(y3, p3 && cutAfter(MESES.map(m => p3.values[m]), lastMonthWithEntries(rows, byYear[y3.prev]['3'])), p3 && { tooltipLabel: tip3(p3) })
   });
-  renderChart('chart3-trimestral', ['Q1','Q2','Q3','Q4'], i3.quarterSum, { color: '#9C6262', seriesLabel: 'Perdas' });
+  renderChart('chart3-trimestral', Q, cutQuarters(i3.quarterSum, last3), { color: '#9C6262', seriesLabel: p3 ? String(y3.cur) : 'Perdas',
+    prev: prevOpts(y3, p3 && cutQuarters(p3.quarterSum, lastMonthWithEntries(rows, byYear[y3.prev]['3']))) });
 
-  const i4 = parseIndicador4(rows, bounds);
+  const y4 = parseByYear(rows, byYear, '4', parseIndicador4), i4 = y4.data, p4 = y4.prevData;
+  const last4 = lastMonthWithEntries(rows, byYear[y4.cur]['4']);
   document.getElementById('kpi4-total').textContent = fmtBRL(i4.totalAnual);
-  renderChart('chart4-mensal', MESES_ABREV, MESES.map(m => i4.values[m]), {
-    color: '#B87333', seriesLabel: 'Perda (R$)', labelFormatter: fmtBRL,
-    tooltipCallbacks: { label: (ctx) => {
-      const mes = MESES[ctx.dataIndex];
-      const total = 'Total: ' + fmtBRL(ctx.parsed.y);
-      const det = i4.detalhes[mes] || [];
-      if (!det.length) return total;
-      const linhas = det.map(d => d.nome + ': ' + fmtBRL(d.valor));
-      return [total, ...linhas];
-    } }
+  setKpiCompare('kpi4-total', p4 && last4 >= 0 ? compareText(y4.prev + ' (' + periodo(last4) + ')', sumUntil(p4.values, last4), i4.totalAnual, fmtBRL) : '');
+  const tip4 = (d) => (ctx) => {
+    const mes = MESES[ctx.dataIndex];
+    const total = 'Total: ' + fmtBRL(ctx.parsed.y);
+    const det = d.detalhes[mes] || [];
+    if (!det.length) return total;
+    return [total, ...det.map(x => x.nome + ': ' + fmtBRL(x.valor))];
+  };
+  renderChart('chart4-mensal', MESES_ABREV, cutAfter(MESES.map(m => i4.values[m]), last4), {
+    color: '#B87333', seriesLabel: p4 ? String(y4.cur) : 'Perda (R$)', labelFormatter: fmtBRL,
+    tooltipCallbacks: { label: tip4(i4) },
+    prev: prevOpts(y4, p4 && cutAfter(MESES.map(m => p4.values[m]), lastMonthWithEntries(rows, byYear[y4.prev]['4'])), p4 && { tooltipLabel: tip4(p4) })
   });
-  renderChart('chart4-trimestral', ['Q1','Q2','Q3','Q4'], i4.quarterSum, {
-    color: '#B87333', seriesLabel: 'Perda (R$)', labelFormatter: fmtBRL,
-    tooltipCallbacks: { label: (ctx) => fmtBRL(ctx.parsed.y) }
+  renderChart('chart4-trimestral', Q, cutQuarters(i4.quarterSum, last4), {
+    color: '#B87333', seriesLabel: p4 ? String(y4.cur) : 'Perda (R$)', labelFormatter: fmtBRL,
+    tooltipCallbacks: { label: (ctx) => fmtBRL(ctx.parsed.y) },
+    prev: prevOpts(y4, p4 && cutQuarters(p4.quarterSum, lastMonthWithEntries(rows, byYear[y4.prev]['4'])))
   });
 
-  const i5 = parseIndicador5(rows, bounds);
+  const y5 = parseByYear(rows, byYear, '5', parseIndicador5), i5 = y5.data, p5 = y5.prevData;
+  const last5 = lastMonthWithEntries(rows, byYear[y5.cur]['5']);
   document.getElementById('kpi5-total').textContent = fmtNum(i5.totalAnual);
-  renderChart('chart5-mensal', MESES_ABREV, MESES.map(m => i5.values[m]), {
-    color: '#8FA83E', seriesLabel: 'Ocorrências',
-    tooltipCallbacks: { label: (ctx) => {
-      const mes = MESES[ctx.dataIndex];
-      const det = i5.detalhes[mes] || [];
-      if (!det.length) return 'Sem ocorrências';
-      return det.map(d => d.cliente + ': ' + d.reclamacao);
-    } }
+  setKpiCompare('kpi5-total', p5 && last5 >= 0 ? compareText(y5.prev + ' (' + periodo(last5) + ')', sumUntil(p5.values, last5), i5.totalAnual, fmtNum) : '');
+  const tip5 = (d) => (ctx) => {
+    const det = d.detalhes[MESES[ctx.dataIndex]] || [];
+    if (!det.length) return 'Sem ocorrências';
+    return det.map(x => x.cliente + ': ' + x.reclamacao);
+  };
+  renderChart('chart5-mensal', MESES_ABREV, cutAfter(MESES.map(m => i5.values[m]), last5), {
+    color: '#8FA83E', seriesLabel: p5 ? String(y5.cur) : 'Ocorrências',
+    tooltipCallbacks: { label: tip5(i5) },
+    prev: prevOpts(y5, p5 && cutAfter(MESES.map(m => p5.values[m]), lastMonthWithEntries(rows, byYear[y5.prev]['5'])), p5 && { tooltipLabel: tip5(p5) })
   });
+
+  // Selo "Indicador N · 2027 x 2026" em cada bloco.
+  const labels = [y1, y2, y3, y4, y5].map(yearLabel);
+  document.querySelectorAll('#tab-administrativo .yr-label').forEach((el, k) => { el.textContent = labels[k] || labels[0]; });
 }
 
 // ---- Render: Comercial ----
