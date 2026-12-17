@@ -663,6 +663,26 @@ function loadSheet(gid){
   });
 }
 
+// ---- Alinha as colunas ----
+// O código lê as células por posição, contando o título "INDICADOR N" na
+// coluna de índice 2. Se alguém apagar ou inserir uma coluna à esquerda da
+// tabela na planilha, desloca as linhas para manter essa referência.
+function alignCols(rows){
+  let col = -1;
+  for (const row of rows){
+    if (!row || !row.c) continue;
+    col = row.c.findIndex(c => c && typeof c.v === 'string' && /^INDICADOR \d/.test(c.v.trim()));
+    if (col !== -1) break;
+  }
+  const shift = col === -1 ? 0 : 2 - col;
+  if (!shift) return rows;
+  return rows.map(row => {
+    if (!row || !row.c) return row;
+    const c = shift > 0 ? Array(shift).fill(null).concat(row.c) : row.c.slice(-shift);
+    return Object.assign({}, row, { c });
+  });
+}
+
 // ---- Locate INDICADOR N blocks ----
 function findBlocks(rows){
   const markers = {};
@@ -1898,12 +1918,12 @@ async function refresh(){
       loadSheet(GID_DP),
       loadSheet(GID_IMPACTO)
     ]);
-    lastAdminRows = adminJson.table.rows;
-    lastComercialRows = comercialJson.table.rows;
-    lastOperacionalRows = operacionalJson.table.rows;
-    lastFinanceiroRows = financeiroJson.table.rows;
-    lastDPRows = dpJson.table.rows;
-    lastImpactoRows = impactoJson.table.rows;
+    lastAdminRows = alignCols(adminJson.table.rows);
+    lastComercialRows = alignCols(comercialJson.table.rows);
+    lastOperacionalRows = alignCols(operacionalJson.table.rows);
+    lastFinanceiroRows = alignCols(financeiroJson.table.rows);
+    lastDPRows = alignCols(dpJson.table.rows);
+    lastImpactoRows = alignCols(impactoJson.table.rows);
     renderAdministrativo(lastAdminRows);
     renderComercial(lastComercialRows);
     renderOperacional(lastOperacionalRows);
