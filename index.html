@@ -106,9 +106,38 @@
     padding:10px 22px; cursor:pointer; font-size:13px; font-family:inherit; font-weight:600;
   }
   .tab-nav-btn:hover{background:var(--teal-light);}
+  /* Tela de senha */
+  #loginOverlay{position:fixed; inset:0; z-index:1000; background:var(--teal); display:none;
+    align-items:center; justify-content:center; padding:20px;}
+  #loginOverlay.show{display:flex;}
+  .login-box{background:#fff; border-radius:16px; padding:32px 28px; width:100%; max-width:360px;
+    box-shadow:0 10px 40px rgba(0,0,0,.25); text-align:center;}
+  .login-box img{height:44px; margin-bottom:12px;}
+  .login-box h2{margin:0 0 4px; color:var(--teal); font-size:18px;}
+  .login-box p{margin:0 0 18px; color:var(--muted); font-size:13px;}
+  .login-box input[type=password]{width:100%; box-sizing:border-box; padding:11px 12px; font-size:15px;
+    border:1px solid var(--border); border-radius:10px; font-family:inherit;}
+  .login-box label{display:flex; align-items:center; gap:6px; justify-content:center; margin:12px 0 16px;
+    font-size:13px; color:var(--muted);}
+  .login-box button{width:100%; background:var(--teal); color:#fff; border:none; border-radius:10px;
+    padding:11px; font-size:14px; font-weight:600; cursor:pointer; font-family:inherit;}
+  .login-box button:disabled{opacity:.6; cursor:default;}
+  .login-err{color:var(--danger); font-size:13px; min-height:18px; margin-top:10px;}
 </style>
 </head>
 <body>
+
+<div id="loginOverlay">
+  <form class="login-box" onsubmit="submitLogin(event)">
+    <img src="logo-massalas.webp" alt="Massalas">
+    <h2>Dashboard de Indicadores</h2>
+    <p>Digite a senha para ver os dados.</p>
+    <input type="password" id="loginPass" placeholder="Senha" autocomplete="current-password" required>
+    <label><input type="checkbox" id="loginRemember" checked> Lembrar neste computador</label>
+    <button type="submit" id="loginBtn">Entrar</button>
+    <div class="login-err" id="loginErr"></div>
+  </form>
+</div>
 
 <header>
   <div class="brand">
@@ -125,6 +154,7 @@
       <button class="hbtn" id="chartTypeBtn" onclick="toggleChartType()">Ver em barras</button>
       <button class="hbtn" id="prevYearBtn" onclick="togglePrevYear()">Ocultar ano anterior</button>
       <button class="hbtn" onclick="manualRefresh()">Atualizar agora</button>
+      <button class="hbtn" onclick="logout()">Sair</button>
     </div>
   </div>
 </header>
@@ -536,18 +566,14 @@
 </div>
 
 <script>
-const SHEET_ID = '1Fm8h4423iAFd3t-htj0Z62XM6oEnJs15Zp-iEHzdI3I';
-// A dash lê as abas ocultas "dash_*", que espelham cada aba com ={Aba!A:X}.
-// Motivo: a consulta gviz não devolve linhas recolhidas (grupo de 2026
-// minimizado) nem linhas ocultas; o espelho não tem grupos, então traz tudo.
-// Abas originais: Administrativo 526094978, Comercial 19455487,
-// Operacional 2037495349, DP 846434514, Impacto 1557499448, Financeiro 1010403275.
-const GID_ADMINISTRATIVO = '900001';
-const GID_COMERCIAL = '900002';
-const GID_OPERACIONAL = '900003';
-const GID_DP = '900005';
-const GID_IMPACTO = '900006';
-const GID_FINANCEIRO = '900004';
+// Os dados vêm de um Apps Script (App da Web) dentro da planilha, que só
+// entrega as abas quando a senha está certa. A senha fica guardada no script
+// (Propriedades do script > SENHA), nunca neste arquivo.
+const SCRIPT_URL = 'COLE_AQUI_A_URL_DO_APP_DA_WEB';
+const PASS_KEY = 'dashIndicadoresSenha';
+// O script lê as abas ocultas "dash_*" (gids 900001-900006), que espelham cada
+// aba com ={Aba!A:X}, e devolve as células no mesmo formato da antiga consulta
+// gviz. Código do script: apps-script/Codigo.gs neste repositório.
 const REFRESH_MS = 24 * 60 * 60 * 1000;
 
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
@@ -650,22 +676,63 @@ function togglePrevYear(){
   if (lastImpactoRows) renderImpacto(lastImpactoRows);
 }
 
-// ---- JSONP loader (avoids CORS entirely) ----
-function loadSheet(gid){
-  return new Promise((resolve, reject) => {
-    const cbName = 'gvizCallback_' + gid + '_' + Date.now();
-    window[cbName] = function(json){
-      delete window[cbName];
-      script.remove();
-      resolve(json);
-    };
-    const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?gid=${gid}&headers=0&tqx=out:json;responseHandler:${cbName}&_=${Date.now()}`;
-    const script = document.createElement('script');
-    script.src = url;
-    script.onerror = () => reject(new Error('Falha ao carregar dados da planilha.'));
-    setTimeout(() => { if (window[cbName]) reject(new Error('Tempo esgotado ao buscar a planilha.')); }, 15000);
-    document.body.appendChild(script);
-  });
+// ---- Dados protegidos por senha (Apps Script) ----
+let currentPass = null;
+
+class AuthError extends Error {}
+
+async function loadAll(pass){
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 30000);
+  let res;
+  try {
+    // text/plain evita a checagem prévia de CORS que o Apps Script não atende.
+    res = await fetch(SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ senha: pass }),
+      signal: ctrl.signal
+    });
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'Tempo esgotado ao buscar a planilha.' : 'Falha ao carregar dados da planilha.');
+  } finally { clearTimeout(t); }
+  let json;
+  try { json = await res.json(); } catch (e) { throw new Error('Resposta inválida do servidor.'); }
+  if (!json.ok){
+    if (json.erro === 'senha' || json.erro === 'bloqueado') throw new AuthError(json.mensagem);
+    throw new Error(json.mensagem || 'Erro ao buscar os dados.');
+  }
+  return json.dados;
+}
+
+function showLogin(msg){
+  document.getElementById('loginErr').textContent = msg || '';
+  document.getElementById('loginOverlay').classList.add('show');
+  document.getElementById('lastUpdate').textContent = 'aguardando senha';
+  setTimeout(() => document.getElementById('loginPass').focus(), 50);
+}
+
+async function submitLogin(ev){
+  ev.preventDefault();
+  const pass = document.getElementById('loginPass').value;
+  const btn = document.getElementById('loginBtn');
+  btn.disabled = true; btn.textContent = 'Entrando...';
+  document.getElementById('loginErr').textContent = '';
+  currentPass = pass;
+  const ok = await refresh();
+  btn.disabled = false; btn.textContent = 'Entrar';
+  if (ok){
+    if (document.getElementById('loginRemember').checked) localStorage.setItem(PASS_KEY, pass);
+    else localStorage.removeItem(PASS_KEY);
+    document.getElementById('loginPass').value = '';
+    document.getElementById('loginOverlay').classList.remove('show');
+  }
+}
+
+function logout(){
+  localStorage.removeItem(PASS_KEY);
+  sessionStorage.clear();
+  location.reload();
 }
 
 // ---- Alinha as colunas ----
@@ -1914,15 +1981,11 @@ function renderImpacto(rows){
 
 // ---- Refresh cycle ----
 async function refresh(){
+  if (!currentPass){ showLogin(); return false; }
   try{
-    const [adminJson, comercialJson, operacionalJson, financeiroJson, dpJson, impactoJson] = await Promise.all([
-      loadSheet(GID_ADMINISTRATIVO),
-      loadSheet(GID_COMERCIAL),
-      loadSheet(GID_OPERACIONAL),
-      loadSheet(GID_FINANCEIRO),
-      loadSheet(GID_DP),
-      loadSheet(GID_IMPACTO)
-    ]);
+    const d = await loadAll(currentPass);
+    const [adminJson, comercialJson, operacionalJson, financeiroJson, dpJson, impactoJson] =
+      [d.administrativo, d.comercial, d.operacional, d.financeiro, d.dp, d.impacto];
     lastAdminRows = alignCols(adminJson.table.rows);
     lastComercialRows = alignCols(comercialJson.table.rows);
     lastOperacionalRows = alignCols(operacionalJson.table.rows);
@@ -1939,8 +2002,19 @@ async function refresh(){
     const now = new Date();
     document.getElementById('lastUpdate').textContent = 'Atualizado às ' + now.toLocaleTimeString('pt-BR');
     scheduleCountdown();
+    return true;
   } catch(err){
     console.error(err);
+    if (err instanceof AuthError){
+      currentPass = null;
+      localStorage.removeItem(PASS_KEY);
+      showLogin(err.message);
+      return false;
+    }
+    if (document.getElementById('loginOverlay').classList.contains('show')){
+      document.getElementById('loginErr').textContent = err.message;
+      return false;
+    }
     const banner = document.getElementById('errorBanner');
     banner.textContent = 'Não foi possível atualizar os dados agora (' + err.message + '). Tentando novamente na próxima janela.';
     banner.style.display = 'block';
@@ -1965,8 +2039,9 @@ function scheduleCountdown(){
   }, 1000);
 }
 
+currentPass = localStorage.getItem(PASS_KEY);
 refresh();
-setInterval(refresh, REFRESH_MS);
+setInterval(() => { if (currentPass) refresh(); }, REFRESH_MS);
 </script>
 
 </body>
