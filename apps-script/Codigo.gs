@@ -53,15 +53,17 @@ function responder(senha) {
   const dados = {};
   Object.keys(ABAS).forEach(function (nome) {
     const aba = porId[ABAS[nome]];
-    dados[nome] = aba ? comoGviz(aba.getDataRange().getValues()) : null;
+    const faixa = aba ? aba.getDataRange() : null;
+    dados[nome] = faixa ? comoGviz(faixa.getValues(), faixa.getDisplayValues()) : null;
   });
   return json({ ok: true, dados: dados, geradoEm: new Date().toISOString() });
 }
 
 // Devolve as células no mesmo formato da consulta gviz que a dash já usava
-// ({table:{rows:[{c:[{v}|null]}]}}), inclusive a regra do gviz de que cada
-// coluna tem um tipo só (o da maioria) e células do outro tipo viram vazio.
-function comoGviz(valores) {
+// ({table:{rows:[{c:[{v}|null]}]}}), imitando o gviz: cada coluna tem um tipo
+// só (o da maioria); célula do outro tipo vem como o texto exibido na planilha
+// (ex.: "R$ 107,72", "7%"); linhas totalmente vazias são puladas.
+function comoGviz(valores, exibidos) {
   const nCols = valores.length ? valores[0].length : 0;
   const tipoCol = [];
   for (let j = 0; j < nCols; j++) {
@@ -72,15 +74,15 @@ function comoGviz(valores) {
     }
     tipoCol.push(nums > txts ? 'n' : 's');
   }
-  const rows = valores.map(function (linha) {
-    return {
-      c: linha.map(function (v, j) {
-        const t = tipo(v);
-        if (!t || t !== tipoCol[j]) return null;
-        if (v instanceof Date) return { v: Utilities.formatDate(v, 'America/Sao_Paulo', 'dd/MM/yyyy') };
-        return { v: v };
-      })
-    };
+  const rows = [];
+  valores.forEach(function (linha, i) {
+    const c = linha.map(function (v, j) {
+      const t = tipo(v);
+      if (!t) return null;
+      if (t !== tipoCol[j] || v instanceof Date) return { v: exibidos[i][j] };
+      return { v: v };
+    });
+    if (c.some(function (x) { return x !== null; })) rows.push({ c: c });
   });
   return { table: { rows: rows } };
 }
