@@ -702,7 +702,23 @@ async function loadAll(pass){
     if (json.erro === 'senha' || json.erro === 'bloqueado') throw new AuthError(json.mensagem);
     throw new Error(json.mensagem || 'Erro ao buscar os dados.');
   }
-  return json.dados;
+  const dados = {};
+  for (const k in json.dados) dados[k] = { table: { rows: gvizTypes(json.dados[k].table.rows) } };
+  return dados;
+}
+
+// Última regra do gviz que o script não aplica: numa coluna em que a maioria
+// é número, células de texto vêm vazias. Com isso os dados ficam idênticos aos
+// da antiga consulta gviz (conferido célula a célula nas 6 abas em 18/12/2026).
+function gvizTypes(rows){
+  const nc = Math.max(0, ...rows.map(r => r.c.length));
+  const numCol = [];
+  for (let j = 0; j < nc; j++){
+    let n = 0, t = 0;
+    for (const r of rows){ const c = r.c[j]; if (!c) continue; if (typeof c.v === 'number') n++; else if (typeof c.v === 'string') t++; }
+    numCol.push(n > t);
+  }
+  return rows.map(r => ({ c: r.c.map((c, j) => c && numCol[j] && typeof c.v === 'string' ? null : c) }));
 }
 
 function showLogin(msg){
